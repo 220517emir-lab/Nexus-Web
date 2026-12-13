@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>K52F Street Horizon — Open World PC Racing</title>
+<HTA:APPLICATION
+    ID="K52FStreetHorizon"
+    APPLICATIONNAME="K52F Street Horizon"
+    BORDER="none"
+    CAPTION="no"
+    SHOWINTASKBAR="yes"
+    SINGLEINSTANCE="yes"
+    SYSMENU="no"
+    WINDOWSTATE="maximize"
+    SCROLL="no"
+/>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: 'Segoe UI', Tahoma, sans-serif; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #14171c; color: #f8fafc; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* Левый верхний HUD (Счёт и Дистанция, как на скриншоте) */
+  #hud-left {
+    position: fixed; top: 20px; left: 22px; z-index: 100;
+  }
+  .hud-box {
+    background: rgba(18, 22, 28, 0.72); border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 4px; padding: 5px 12px; margin-bottom: 6px; width: 195px;
+    font-size: 13px; letter-spacing: 0.5px;
+  }
+  .hud-box span.lbl { color: #cbd5e1; font-weight: bold; }
+  .hud-box span.val { float: right; color: #ffffff; font-weight: bold; font-family: 'Consolas', monospace; font-size: 15px; }
+
+  /* Правый верхний HUD (Тахометр + Спидометр + Индикаторы) */
+  #hud-right {
+    position: fixed; top: 18px; right: 24px; z-index: 100; text-align: center;
+  }
+  #tacho-wrap { position: relative; width: 170px; height: 150px; }
+  #speed-val {
+    position: absolute; top: 56px; left: 0; right: 0; text-align: center;
+    font-size: 36px; font-weight: 900; color: #ffffff; text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+  }
+  #gear-val {
+    position: absolute; top: 102px; left: 0; right: 0; text-align: center;
+    font-size: 12px; font-weight: bold; color: #94a3b8;
+  }
+  .ind-row { margin-top: 4px; }
+  .ind-btn {
+    display: inline-block; padding: 4px 9px; margin: 0 2px; border-radius: 4px;
+    background: rgba(20,25,32,0.75); border: 1px solid rgba(255,255,255,0.2);
+    color: #94a3b8; font-size: 12px; font-weight: bold; cursor: pointer;
+  }
+  .ind-btn.active { background: rgba(234, 179, 8, 0.25); border-color: #eab308; color: #fde047; }
+  .ind-btn.beam { background: rgba(56, 189, 248, 0.25); border-color: #38bdf8; color: #7dd3fc; }
+
+  /* Мини-радар открытого города в левом нижнем углу */
+  #radar-box {
+    position: fixed; bottom: 20px; left: 22px; width: 156px; height: 156px;
+    background: rgba(15, 19, 25, 0.78); border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 8px; z-index: 100; overflow: hidden;
+  }
+
+  /* Панель управления и выхода сверху по центру */
+  #top-bar {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 19, 25, 0.72); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 20px; padding: 5px 16px; font-size: 12px; color: #e2e8f0; z-index: 100;
+    white-space: nowrap;
+  }
+  .top-act {
+    display: inline-block; margin-left: 10px; padding: 2px 10px; border-radius: 12px;
+    background: rgba(255,255,255,0.12); cursor: pointer; font-weight: bold;
+  }
+  .top-act:hover { background: rgba(255,255,255,0.24); }
+  .top-exit { background: rgba(220, 38, 38, 0.75); color: #fff; }
+  .top-exit:hover { background: #dc2626; }
+
+  /* Подсказки клавиш внизу справа */
+  #controls-hint {
+    position: fixed; bottom: 20px; right: 24px; text-align: right;
+    background: rgba(15, 19, 25, 0.72); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 6px; padding: 8px 14px; font-size: 12px; color: #cbd5e1; z-index: 100;
+    line-height: 1.55;
+  }
+  b.k { color: #ffffff; background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="hud-left">
+  <div class="hud-box"><span class="lbl">СЧЁТ</span><span id="score-val" class="val">0</span></div>
+  <div class="hud-box"><span class="lbl">ДИСТАНЦИЯ</span><span id="dist-val" class="val">0.00 км</span></div>
+  <div class="hud-box"><span class="lbl">РАЙОН</span><span id="zone-val" class="val">Шоссе М-11</span></div>
+</div>
+
+<div id="top-bar">
+  <span>K52F Street Horizon • Открытый город • <b id="fps-val">60 FPS</b></span>
+  <span class="top-act" onclick="toggleWeather()">🌫️ Погода: <b id="w-lbl">Туман/Дождь</b></span>
+  <span class="top-act" onclick="toggleQuality()">⚡ Графика: <b id="q-lbl">Оптимально K52F</b></span>
+  <span class="top-act top-exit" onclick="window.close()">✕ Выход</span>
+</div>
+
+<div id="hud-right">
+  <div id="tacho-wrap">
+    <canvas id="tachoCanvas" width="170" height="150"></canvas>
+    <div id="speed-val">0</div>
+    <div id="gear-val">D1 • К574ТС 99</div>
+  </div>
+  <div class="ind-row">
+    <span id="btn-left" class="ind-btn" onclick="toggleSignal('left')">&lt;</span>
+    <span id="btn-haz" class="ind-btn" onclick="toggleSignal('haz')">▲</span>
+    <span id="btn-right" class="ind-btn" onclick="toggleSignal('right')">&gt;</span>
+    <span id="btn-beam" class="ind-btn beam" onclick="toggleBeam()">💡 Фары</span>
+  </div>
+</div>
+
+<div id="radar-box">
+  <canvas id="radarCanvas" width="156" height="156"></canvas>
+</div>
+
+<div id="controls-hint">
+  <b class="k">W / ↑</b> Газ &nbsp; <b class="k">S / ↓</b> Тормоз / Задний ход &nbsp; <b class="k">A D / ← →</b> Руль<br>
+  <b class="k">Пробел</b> Ручник &nbsp; <b class="k">L</b> Фары &nbsp; <b class="k">Z / X</b> Поворотники &nbsp; <b class="k">C</b> Аварийка
+</div>
+
+<script>
+var canvas = document.getElementById("gameCanvas");
+var ctx = canvas.getContext("2d");
+var tachoCv = document.getElementById("tachoCanvas");
+var tctx = tachoCv.getContext("2d");
+var radarCv = document.getElementById("radarCanvas");
+var rctx = radarCv.getContext("2d");
+
+var W = window.innerWidth;
+var H = window.innerHeight;
+var renderScale = 0.85; // Оптимизация под ASUS K52F Intel HD Graphics
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * renderScale);
+  canvas.height = Math.floor(H * renderScale);
+}
+window.onresize = resize;
+resize();
+
+// Состояние управления
+var keys = {};
+document.onkeydown = function(e) {
+  keys[e.keyCode] = true;
+  if (e.keyCode === 76) toggleBeam();        // L - фары
+  if (e.keyCode === 90) toggleSignal("left");// Z - левый поворотник
+  if (e.keyCode === 88) toggleSignal("right");// X - правый поворотник
+  if (e.keyCode === 67) toggleSignal("haz"); // C - аварийка
+};
+document.onkeyup = function(e) { keys[e.keyCode] = false; };
+
+var beamsOn = true;
+var signalMode = "none"; // none, left, right, haz
+var weatherMode = 0; // 0 = туманный мегаполис с дождём, 1 = пасмурный вечер, 2 = ночной город
+var qualityMode = 0; // 0 = Оптимально (0.85x), 1 = Ультра FPS (0.65x), 2 = Максимум (1.0x)
+
+function toggleBeam() {
+  beamsOn = !beamsOn;
+  document.getElementById("btn-beam").className = beamsOn ? "ind-btn beam" : "ind-btn";
+}
+function toggleSignal(m) {
+  signalMode = (signalMode === m) ? "none" : m;
+  document.getElementById("btn-left").className = (signalMode === "left" || signalMode === "haz") ? "ind-btn active" : "ind-btn";
+  document.getElementById("btn-haz").className = (signalMode === "haz") ? "ind-btn active" : "ind-btn";
+  document.getElementById("btn-right").className = (signalMode === "right" || signalMode === "haz") ? "ind-btn active" : "ind-btn";
+}
+function toggleWeather() {
+  weatherMode = (weatherMode + 1) % 3;
+  var names = ["Туман/Дождь", "Пасмурный день", "Ночной город"];
+  document.getElementById("w-lbl").innerText = names[weatherMode];
+}
+function toggleQuality() {
+  qualityMode = (qualityMode + 1) % 3;
+  var scales = [0.85, 0.65, 1.0];
+  var labels = ["Оптимально K52F", "Турбо FPS", "Высокая"];
+  renderScale = scales[qualityMode];
+  document.getElementById("q-lbl").innerText = labels[qualityMode];
+  resize();
+}
+
+// Открытый мир: дорожная сеть (магистрали, эстакады, набережная, деловой центр)
+var player = {
+  x: 0,           // поперечное смещение на дороге (-1.0 .. 1.0)
+  worldX: 0,      // координата X на карте открытого города
+  worldZ: 0,      // пройденная дистанция Z
+  speed: 0,       // км/ч (0 .. 260)
+  steer: 0,       // угол поворота кузова
+  score: 0,
+  distKm: 0,
+  zone: "Шоссе М-11"
+};
+
+// Генерация трафика и объектов города
+var traffic = [];
+var carColors = ["#1e293b", "#334155", "#94a3b8", "#0f172a", "#475569", "#7f1d1d", "#1e3a8a"];
+for (var i = 0; i < 18; i++) {
+  traffic.push({
+    lane: (i % 4) - 1.5, // 4 полосы движения
+    z: 180 + i * 160,
+    speed: 65 + (i % 5) * 14,
+    col: carColors[i % carColors.length],
+    passed: false
+  });
+}
+
+// Здания и эстакады открытого города вдоль трассы
+var buildings = [];
+for (var b = 0; b < 45; b++) {
+  buildings.push({
+    side: (b % 2 === 0) ? -1 : 1,
+    z: b * 95,
+    w: 90 + (b % 4) * 35,
+    h: 180 + (b % 6) * 65,
+    windows: (b % 3) + 2
+  });
+}
+
+// Эстакады-мосты над трассой (как на скриншоте)
+var overpasses = [600, 1850, 3100, 4400];
+
+// Капли дождя на лобовом/экране
+var rainDrops = [];
+for (var r = 0; r < 55; r++) {
+  rainDrops.push({ x: Math.random(), y: Math.random(), l: 10 + Math.random() * 14, s: 0.018 + Math.random() * 0.015 });
+}
+
+var lastTime = new Date().getTime();
+var fpsCounter = 60;
+var blinkTick = 0;
+
+function update(dt) {
+  blinkTick += dt * 4;
+
+  var accel = keys[87] || keys[38]; // W / Up
+  var brake = keys[83] || keys[40]; // S / Down
+  var left  = keys[65] || keys[37]; // A / Left
+  var right = keys[68] || keys[39]; // D / Right
+  var handb = keys[32];             // Space
+
+  // Физика разгона и торможения
+  if (accel) {
+    player.speed += (player.speed < 120 ? 52 : 34) * dt;
+  } else if (brake) {
+    player.speed -= 95 * dt;
+  } else {
+    player.speed -= 18 * dt;
+  }
+  if (handb) player.speed -= 130 * dt;
+  if (player.speed < 0) player.speed = 0;
+  if (player.speed > 265) player.speed = 265;
+
+  // Рулевое управление
+  var turnRate = (player.speed > 5) ? (1.45 - player.speed / 450) : 0;
+  if (left) {
+    player.x -= turnRate * dt;
+    player.steer += (-1 - player.steer) * 10 * dt;
+  } else if (right) {
+    player.x += turnRate * dt;
+    player.steer += (1 - player.steer) * 10 * dt;
+  } else {
+    player.steer += (0 - player.steer) * 10 * dt;
+  }
+
+  // Ограничение отбойниками магистрали (с искрением при касании)
+  if (player.x < -0.92) { player.x = -0.92; player.speed *= 0.96; }
+  if (player.x >  0.92) { player.x =  0.92; player.speed *= 0.96; }
+
+  // Продвижение по открытому городу
+  var dz = player.speed * 1.45 * dt;
+  player.worldZ += dz;
+  player.distKm += (player.speed / 3600) * dt;
+
+  // Изгибы трассы открытого мира (Сити -> Эстакада -> Набережная -> Тоннельный проспект)
+  var curve = Math.sin(player.worldZ * 0.00055) * 0.45;
+  player.worldX += (curve * dz * 0.4 + player.x * dz * 0.3);
+
+  var sector = Math.floor((player.worldZ % 8000) / 2000);
+  var zones = ["Деловой Сити", "Южная Эстакада", "Набережная", "Проспект Мира"];
+  player.zone = zones[sector];
+
+  // Обновление трафика и начисление очков за опасные обгоны на высокой скорости
+  for (var i = 0; i < traffic.length; i++) {
+    var t = traffic[i];
+    t.z += (t.speed * 1.45 * dt) - dz;
+
+    // Проверка столкновения
+    if (t.z > -18 && t.z < 26) {
+      var carLaneNorm = t.lane / 2.1;
+      if (Math.abs(player.x - carLaneNorm) < 0.24) {
+        player.speed *= 0.45;
+        t.z += 45;
+      }
+    }
+
+    // Бонус за близкий обгон на скорости > 90 км/ч
+    if (!t.passed && t.z < 0 && player.speed > 90) {
+      t.passed = true;
+      player.score += Math.floor(player.speed / 8);
+    }
+
+    // Перезапуск трафика впереди
+    if (t.z < -120) {
+      t.z = 2400 + Math.random() * 600;
+      t.lane = (Math.floor(Math.random() * 4)) - 1.5;
+      t.passed = false;
+    }
+  }
+
+  // Перемещение зданий и эстакад
+  for (var b = 0; b < buildings.length; b++) {
+    buildings[b].z -= dz;
+    if (buildings[b].z < -120) buildings[b].z += 45 * 95;
+  }
+  for (var o = 0; o < overpasses.length; o++) {
+    overpasses[o] -= dz;
+    if (overpasses[o] < -150) overpasses[o] += 4800;
+  }
+}
+
+function drawScene() {
+  var cw = canvas.width;
+  var ch = canvas.height;
+  var horizonY = Math.floor(ch * 0.44);
+  var curveOffset = Math.sin(player.worldZ * 0.00055) * (cw * 0.14);
+  var vanishX = cw * 0.5 + curveOffset - player.x * (cw * 0.12);
+
+  // 1. Туманное небо мегаполиса (как на фото)
+  var skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+  if (weatherMode === 0) {
+    skyGrad.addColorStop(0, "#4b5563");
+    skyGrad.addColorStop(0.55, "#9ca3af");
+    skyGrad.addColorStop(1, "#d1d5db");
+  } else if (weatherMode === 1) {
+    skyGrad.addColorStop(0, "#1e293b");
+    skyGrad.addColorStop(0.6, "#475569");
+    skyGrad.addColorStop(1, "#94a3b8");
+  } else {
+    skyGrad.addColorStop(0, "#050811");
+    skyGrad.addColorStop(0.6, "#0f172a");
+    skyGrad.addColorStop(1, "#1e293b");
+  }
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, cw, horizonY);
+
+  // 2. Силуэты небоскрёбов в тумане на горизонте
+  ctx.fillStyle = (weatherMode === 2) ? "#0b1120" : "rgba(75, 85, 99, 0.45)";
+  for (var s = 0; s < 16; s++) {
+    var bx = (s * cw / 14) - ((player.worldX * 0.05) % (cw / 14));
+    var bh = 45 + ((s * 37) % 95);
+    ctx.fillRect(bx, horizonY - bh, cw / 15, bh);
+  }
+
+  // 3. Мокрый асфальт магистрали с отражением неба
+  var roadGrad = ctx.createLinearGradient(0, horizonY, 0, ch);
+  if (weatherMode === 2) {
+    roadGrad.addColorStop(0, "#111827");
+    roadGrad.addColorStop(1, "#090d16");
+  } else {
+    roadGrad.addColorStop(0, "#6b7280");
+    roadGrad.addColorStop(0.25, "#374151");
+    roadGrad.addColorStop(1, "#1f2937");
+  }
+  ctx.fillStyle = roadGrad;
+  ctx.fillRect(0, horizonY, cw, ch - horizonY);
+
+  // Полотно трассы (перспектива)
+  var roadTopW = cw * 0.08;
+  var roadBotW = cw * 1.18;
+  var botCenterX = cw * 0.5 - player.x * (cw * 0.28);
+
+  ctx.fillStyle = (weatherMode === 2) ? "#161e2e" : "#2b323c";
+  ctx.beginPath();
+  ctx.moveTo(vanishX - roadTopW * 0.5, horizonY);
+  ctx.lineTo(vanishX + roadTopW * 0.5, horizonY);
+  ctx.lineTo(botCenterX + roadBotW * 0.5, ch);
+  ctx.lineTo(botCenterX - roadBotW * 0.5, ch);
+  ctx.closePath();
+  ctx.fill();
+
+  // Отражение тумана на мокром асфальте по центру полос
+  var wetGrad = ctx.createLinearGradient(0, horizonY, 0, ch);
+  wetGrad.addColorStop(0, "rgba(229, 231, 235, 0.35)");
+  wetGrad.addColorStop(0.5, "rgba(156, 163, 175, 0.12)");
+  wetGrad.addColorStop(1, "rgba(31, 41, 55, 0.0)");
+  ctx.fillStyle = wetGrad;
+  ctx.fill();
+
+  // Бетонные отбойники слева и справа (как на скриншоте)
+  ctx.fillStyle = "#181c22";
+  // Левый отбойник
+  ctx.beginPath();
+  ctx.moveTo(vanishX - roadTopW * 0.52, horizonY - 4);
+  ctx.lineTo(vanishX - roadTopW * 0.48, horizonY - 4);
+  ctx.lineTo(botCenterX - roadBotW * 0.48, ch);
+  ctx.lineTo(botCenterX - roadBotW * 0.56, ch);
+  ctx.closePath();
+  ctx.fill();
+  // Правый отбойник
+  ctx.beginPath();
+  ctx.moveTo(vanishX + roadTopW * 0.48, horizonY - 4);
+  ctx.lineTo(vanishX + roadTopW * 0.52, horizonY - 4);
+  ctx.lineTo(botCenterX + roadBotW * 0.56, ch);
+  ctx.lineTo(botCenterX + roadBotW * 0.48, ch);
+  ctx.closePath();
+  ctx.fill();
+
+  // Прерывистая разметка 4 полос
+  ctx.strokeStyle = "rgba(243, 244, 246, 0.55)";
+  var dashPhase = (player.worldZ * 0.04) % 1;
+  for (var seg = 0; seg < 16; seg++) {
+    var t1 = Math.pow((seg + dashPhase) / 16, 1.65);
+    var t2 = Math.pow((seg + dashPhase + 0.48) / 16, 1.65);
+    if (t2 > 1) continue;
+
+    var y1 = horizonY + t1 * (ch - horizonY);
+    var y2 = horizonY + t2 * (ch - horizonY);
+    ctx.lineWidth = 1 + t1 * 4.5;
+
+    for (var ln = -1; ln <= 1; ln++) {
+      var laneFrac = ln * 0.25;
+      var x1 = vanishX + (botCenterX - vanishX) * t1 + (roadTopW + (roadBotW - roadTopW) * t1) * laneFrac;
+      var x2 = vanishX + (botCenterX - vanishX) * t2 + (roadTopW + (roadBotW - roadTopW) * t2) * laneFrac;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  }
+
+  // 4. Здания и городские кварталы вдоль магистрали (сортировка от дальних к ближним)
+  var sortedB = buildings.slice().sort(function(a, b) { return b.z - a.z; });
+  for (var i = 0; i < sortedB.length; i++) {
+    var bld = sortedB[i];
+    if (bld.z < 10 || bld.z > 2800) continue;
+    var p = 180 / bld.z;
+    if (p > 2.2) p = 2.2;
+    var by = horizonY + p * (ch - horizonY) * 0.42;
+    var bw = bld.w * p * 1.4;
+    var bh = bld.h * p * 1.3;
+    var roadHalf = (roadTopW + (roadBotW - roadTopW) * Math.min(1, p * 0.55)) * 0.56;
+    var cx = vanishX + (botCenterX - vanishX) * Math.min(1, p * 0.55);
+    var bx = (bld.side < 0) ? (cx - roadHalf - bw) : (cx + roadHalf);
+
+    var shade = Math.max(22, Math.floor(65 - p * 25));
+    ctx.fillStyle = "rgb(" + shade + "," + (shade + 5) + "," + (shade + 12) + ")";
+    ctx.fillRect(bx, by - bh, bw, bh);
+
+    // Светящиеся окна зданий
+    ctx.fillStyle = (weatherMode === 2) ? "rgba(253, 224, 71, 0.55)" : "rgba(209, 213, 219, 0.28)";
+    var cols = bld.windows;
+    var rows = 6;
+    for (var wr = 1; wr < rows; wr++) {
+      for (var wc = 0; wc < cols; wc++) {
+        ctx.fillRect(bx + 8 * p + wc * (bw / cols), by - bh + wr * (bh / rows), (bw / cols) * 0.55, (bh / rows) * 0.45);
+      }
+    }
+  }
+
+  // 5. Машины трафика на магистрали (сортировка от дальних к ближним)
+  var sortedT = traffic.slice().sort(function(a, b) { return b.z - a.z; });
+  for (var i = 0; i < sortedT.length; i++) {
+    var tr = sortedT[i];
+    if (tr.z < 12 || tr.z > 2600) continue;
+    var prog = Math.pow(1 - (tr.z / 2600), 2.4);
+    var ty = horizonY + prog * (ch - horizonY);
+    var scale = 0.08 + prog * 0.95;
+    var roadWAtY = roadTopW + (roadBotW - roadTopW) * prog;
+    var roadCAtY = vanishX + (botCenterX - vanishX) * prog;
+    var tx = roadCAtY + (tr.lane / 2.1) * (roadWAtY * 0.44);
+
+    drawTrafficCar(tx, ty, scale, tr.col);
+  }
+
+  // 6. Мосты-эстакады над головой (как тёмная арка моста на скриншоте)
+  for (var o = 0; o < overpasses.length; o++) {
+    var oz = overpasses[o];
+    if (oz < 15 || oz > 2200) continue;
+    var op = Math.pow(1 - (oz / 2200), 2.2);
+    var oy = horizonY + op * (ch - horizonY);
+    var bridgeH = 18 + op * 140;
+    var deckY = oy - bridgeH * 1.45;
+
+    ctx.fillStyle = "#11141a";
+    // Верхняя балка моста во всю ширину экрана
+    ctx.fillRect(0, deckY - bridgeH * 0.45, cw, bridgeH * 0.45);
+    // Опоры моста по краям трассы
+    var rw = roadTopW + (roadBotW - roadTopW) * op;
+    var rc = vanishX + (botCenterX - vanishX) * op;
+    ctx.fillRect(rc - rw * 0.58, deckY, 16 * op + 6, oy - deckY);
+    ctx.fillRect(rc + rw * 0.52, deckY, 16 * op + 6, oy - deckY);
+  }
+
+  // 7. Автомобиль игрока (Красный спортивный седан с номером К574ТС 99)
+  drawPlayerCar(cw * 0.5, ch * 0.83, Math.min(cw, ch) / 760);
+
+  // 8. Атмосферный туман и капли дождя (если включён режим дождя)
+  if (weatherMode === 0) {
+    var fogGrad = ctx.createLinearGradient(0, horizonY - 40, 0, horizonY + 130);
+    fogGrad.addColorStop(0, "rgba(209, 213, 219, 0.0)");
+    fogGrad.addColorStop(0.45, "rgba(209, 213, 219, 0.52)");
+    fogGrad.addColorStop(1, "rgba(209, 213, 219, 0.0)");
+    ctx.fillStyle = fogGrad;
+    ctx.fillRect(0, horizonY - 40, cw, 170);
+
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.25)";
+    ctx.lineWidth = 1;
+    for (var r = 0; r < rainDrops.length; r++) {
+      var rd = rainDrops[r];
+      rd.y += rd.s;
+      rd.x -= 0.002;
+      if (rd.y > 1) { rd.y = 0; rd.x = Math.random(); }
+      ctx.beginPath();
+      ctx.moveTo(rd.x * cw, rd.y * ch);
+      ctx.lineTo(rd.x * cw - 3, rd.y * ch + rd.l);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawTrafficCar(x, y, s, col) {
+  var w = 150 * s;
+  var h = 68 * s;
+  // Тень под машиной
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(x - w * 0.54, y - h * 0.12, w * 1.08, h * 0.22);
+  // Кузов
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.5, y);
+  ctx.lineTo(x - w * 0.46, y - h * 0.55);
+  ctx.lineTo(x - w * 0.34, y - h);
+  ctx.lineTo(x + w * 0.34, y - h);
+  ctx.lineTo(x + w * 0.46, y - h * 0.55);
+  ctx.lineTo(x + w * 0.5, y);
+  ctx.closePath();
+  ctx.fill();
+  // Заднее стекло
+  ctx.fillStyle = "#090d16";
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.36, y - h * 0.58);
+  ctx.lineTo(x - w * 0.28, y - h * 0.92);
+  ctx.lineTo(x + w * 0.28, y - h * 0.92);
+  ctx.lineTo(x + w * 0.36, y - h * 0.58);
+  ctx.closePath();
+  ctx.fill();
+  // Габаритные огни
+  ctx.fillStyle = "#ef4444";
+  ctx.fillRect(x - w * 0.45, y - h * 0.48, w * 0.22, h * 0.12);
+  ctx.fillRect(x + w * 0.23, y - h * 0.48, w * 0.22, h * 0.12);
+}
+
+function drawPlayerCar(cx, cy, s) {
+  ctx.save();
+  ctx.translate(cx + player.steer * 18, cy);
+  ctx.rotate(player.steer * 0.035);
+
+  var w = 230 * s;
+  var h = 96 * s;
+  var braking = keys[83] || keys[40] || keys[32];
+  var blinkOn = Math.floor(blinkTick) % 2 === 0;
+
+  // Конус дальнего света фар вперёд на мокрый асфальт
+  if (beamsOn) {
+    var beamG = ctx.createLinearGradient(0, -h * 0.4, 0, -h * 2.8);
+    beamG.addColorStop(0, "rgba(224, 242, 254, 0.34)");
+    beamG.addColorStop(1, "rgba(224, 242, 254, 0.0)");
+    ctx.fillStyle = beamG;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.42, -h * 0.3);
+    ctx.lineTo(-w * 0.95, -h * 2.8);
+    ctx.lineTo(w * 0.95, -h * 2.8);
+    ctx.lineTo(w * 0.42, -h * 0.3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Тень и отражение на мокром асфальте
+  ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+  ctx.fillRect(-w * 0.55, -h * 0.08, w * 1.1, h * 0.24);
+  ctx.fillStyle = "rgba(220, 38, 38, 0.22)";
+  ctx.fillRect(-w * 0.46, h * 0.12, w * 0.92, h * 0.25);
+
+  // Колёса
+  ctx.fillStyle = "#090b0e";
+  ctx.fillRect(-w * 0.49, -h * 0.22, w * 0.13, h * 0.32);
+  ctx.fillRect(w * 0.36, -h * 0.22, w * 0.13, h * 0.32);
+
+  // Глянцевый тёмно-красный кузов седана (как Audi RS7 на фото)
+  var bodyG = ctx.createLinearGradient(0, -h, 0, 0);
+  bodyG.addColorStop(0, "#b91c1c");
+  bodyG.addColorStop(0.45, "#7f1d1d");
+  bodyG.addColorStop(1, "#450a0a");
+  ctx.fillStyle = bodyG;
+
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.50, -h * 0.06);
+  ctx.lineTo(-w * 0.48, -h * 0.52);
+  ctx.lineTo(-w * 0.33, -h * 0.96);
+  ctx.lineTo(w * 0.33, -h * 0.96);
+  ctx.lineTo(w * 0.48, -h * 0.52);
+  ctx.lineTo(w * 0.50, -h * 0.06);
+  ctx.closePath();
+  ctx.fill();
+
+  // Блик на крыше и крышке багажника
+  ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.fillRect(-w * 0.28, -h * 0.94, w * 0.56, h * 0.06);
+  ctx.fillRect(-w * 0.42, -h * 0.50, w * 0.84, h * 0.04);
+
+  // Тонированное заднее стекло
+  ctx.fillStyle = "#0b0f17";
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.37, -h * 0.54);
+  ctx.lineTo(-w * 0.28, -h * 0.90);
+  ctx.lineTo(w * 0.28, -h * 0.90);
+  ctx.lineTo(w * 0.37, -h * 0.54);
+  ctx.closePath();
+  ctx.fill();
+
+  // Светодиодная монобровь задних фонарей + стоп-сигналы
+  ctx.fillStyle = braking ? "#ff2a2a" : "#dc2626";
+  ctx.fillRect(-w * 0.45, -h * 0.44, w * 0.90, h * 0.07);
+  if (braking) {
+    ctx.fillStyle = "rgba(255, 50, 50, 0.45)";
+    ctx.fillRect(-w * 0.50, -h * 0.50, w * 1.00, h * 0.20);
+  }
+
+  // Поворотники / Аварийка
+  if (blinkOn && (signalMode === "left" || signalMode === "haz")) {
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(-w * 0.46, -h * 0.44, w * 0.14, h * 0.07);
+  }
+  if (blinkOn && (signalMode === "right" || signalMode === "haz")) {
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(w * 0.32, -h * 0.44, w * 0.14, h * 0.07);
+  }
+
+  // Российский номерной знак К574ТС 99 (как на фото)
+  var pw = w * 0.26;
+  var ph = h * 0.11;
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(-pw * 0.5, -h * 0.31, pw, ph);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold " + Math.max(8, Math.floor(ph * 0.72)) + "px Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("К574ТС 99", 0, -h * 0.31 + ph * 0.78);
+
+  // Диффузор и двойной выхлоп
+  ctx.fillStyle = "#111318";
+  ctx.fillRect(-w * 0.42, -h * 0.14, w * 0.84, h * 0.10);
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillRect(-w * 0.36, -h * 0.11, w * 0.10, h * 0.05);
+  ctx.fillRect(w * 0.26, -h * 0.11, w * 0.10, h * 0.05);
+
+  ctx.restore();
+}
+
+function drawTachometer() {
+  tctx.clearRect(0, 0, 170, 150);
+  var cx = 85, cy = 82, r = 64;
+
+  // Подложка шкалы
+  tctx.beginPath();
+  tctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 2.25);
+  tctx.lineWidth = 10;
+  tctx.strokeStyle = "rgba(30, 41, 59, 0.85)";
+  tctx.stroke();
+
+  // Активная дуга оборотов
+  var rpmFrac = Math.min(1, (player.speed % 65) / 65 * 0.75 + (player.speed / 265) * 0.25);
+  tctx.beginPath();
+  tctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * rpmFrac));
+  tctx.lineWidth = 10;
+  tctx.strokeStyle = (rpmFrac > 0.82) ? "#ef4444" : "#f8fafc";
+  tctx.stroke();
+
+  var gear = Math.min(6, Math.floor(player.speed / 42) + 1);
+  document.getElementById("speed-val").innerText = Math.floor(player.speed);
+  document.getElementById("gear-val").innerText = "D" + gear + " • К574ТС 99";
+}
+
+function drawRadar() {
+  rctx.clearRect(0, 0, 156, 156);
+  // Сетка улиц открытого города на радаре
+  rctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+  rctx.lineWidth = 2;
+  var offY = (player.worldZ * 0.12) % 32;
+  for (var y = -32; y < 190; y += 32) {
+    rctx.beginPath(); rctx.moveTo(0, y + offY); rctx.lineTo(156, y + offY); rctx.stroke();
+  }
+  // Главная магистраль
+  rctx.strokeStyle = "#38bdf8";
+  rctx.lineWidth = 5;
+  rctx.beginPath();
+  rctx.moveTo(78, 156);
+  rctx.quadraticCurveTo(78 + Math.sin(player.worldZ * 0.00055) * 28, 78, 78, 0);
+  rctx.stroke();
+
+  // Точки трафика
+  rctx.fillStyle = "#f59e0b";
+  for (var i = 0; i < traffic.length; i++) {
+    if (traffic[i].z > 0 && traffic[i].z < 1200) {
+      var ry = 125 - (traffic[i].z / 1200) * 115;
+      var rx = 78 + traffic[i].lane * 8;
+      rctx.fillRect(rx - 2, ry - 2, 4, 4);
+    }
+  }
+
+  // Маркер игрока
+  rctx.fillStyle = "#ef4444";
+  rctx.beginPath();
+  rctx.moveTo(78 + player.x * 12, 122);
+  rctx.lineTo(73 + player.x * 12, 134);
+  rctx.lineTo(83 + player.x * 12, 134);
+  rctx.closePath();
+  rctx.fill();
+}
+
+function loop() {
+  var now = new Date().getTime();
+  var dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  if (dt > 0) fpsCounter = Math.round(fpsCounter * 0.9 + (1 / dt) * 0.1);
+
+  update(dt);
+  drawScene();
+  drawTachometer();
+  drawRadar();
+
+  document.getElementById("score-val").innerText = player.score;
+  document.getElementById("dist-val").innerText = player.distKm.toFixed(2) + " км";
+  document.getElementById("zone-val").innerText = player.zone;
+  document.getElementById("fps-val").innerText = fpsCounter + " FPS";
+
+  setTimeout(loop, 16); // Стабильные 60 FPS без перегрузки GPU на ASUS K52F
+}
+
+loop();
+</script>
+</body>
+</html>
